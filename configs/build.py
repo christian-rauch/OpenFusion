@@ -4,6 +4,20 @@ from openfusion.datasets import ICL, Replica, ScanNet, Kobuki, Live
 BASE_PATH = osp.dirname(osp.dirname(osp.abspath(__file__)))
 
 PARAMS = {
+    # ScanNet .sens streamed via ROS (e.g. scannet_publisher): colour resized to the depth
+    # resolution 640x480. Write the scene's intrinsics to sample/scannetlive/intrinsics.txt first:
+    #   python3 tools/scannet_intrinsics.py <scene>.sens > sample/scannetlive/intrinsics.txt
+    "scannetlive": {
+        "dataset": Live,
+        "path": "{}/sample/scannetlive/{}",
+        "depth_scale": 1000.0,
+        "depth_max": 5.0,
+        "voxel_size": 8.0 / 512,
+        "block_resolution": 8,
+        "block_count": 100000, # will be increased automatically if needed
+        "img_size": (640,480),
+        "input_size": (640,480),
+    },
     "kobuki": {
         "dataset": Kobuki,
         "path": "{}/sample/kobuki/{}",
