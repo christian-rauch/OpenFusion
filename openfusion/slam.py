@@ -346,8 +346,10 @@ class VLSLAM(BaseSLAM):
         """
         t_emb = self.vl_model.encode_prompt(query, task="default")
 
-        # store text embeddings
-        query_embeddings = dict(zip(query, t_emb.cpu().numpy(), strict=True))
+        # store text embeddings, unit-norm like the exported point embeddings
+        # (SEEM text embeddings are not normalised; semantic_query normalises them internally)
+        t_emb_unit = t_emb / (t_emb.norm(dim=-1, keepdim=True) + 1e-7)
+        query_embeddings = dict(zip(query, t_emb_unit.cpu().numpy(), strict=True))
         import pickle as pkl
         with open(os.path.join("/tmp", "embeddings-NYU40-OF.pkl"), 'wb') as f:
             pkl.dump(query_embeddings, f, protocol=pkl.HIGHEST_PROTOCOL)
