@@ -7,6 +7,7 @@ import numpy as np
 from tqdm import tqdm
 import open3d as o3d
 from openfusion.slam import build_slam, BaseSLAM
+from openfusion.io import SocketIO
 from openfusion.datasets import Dataset
 from openfusion.utils import (
     show_pc, save_pc, get_cmap_legend
@@ -69,18 +70,28 @@ def main():
     parser.add_argument('--host_ip', type=str, default="localhost") # for stream
     args = parser.parse_args()
 
+    params = get_config(args.data, "live" if args.stream else args.scene)
+    io = None
+    intrinsic = None
     if args.stream:
         args.scene = "live"
-        if not os.path.exists(f"sample/{args.data}"):
-            os.mkdir(f"sample/{args.data}")
-            raise ValueError(f"[*] please place the intrinsic.txt inside `sample/{args.data}/`.")
-        if not os.path.exists(f"sample/{args.data}/live"):
-            os.mkdir(f"sample/{args.data}/live")
+        os.makedirs(f"sample/{args.data}/live", exist_ok=True)
+        # as in VLEM: take the camera intrinsics and image size from the stream (ROS CameraInfo)
+        io = SocketIO(with_pose=True, thresh=0.01, host_ip=args.host_ip)
+        print("[*] waiting for the first frame...")
+        frame = io.wait_for_first_frame()
+        if "intrinsic" in frame:
+            intrinsic = np.asarray(frame["intrinsic"], dtype=np.float64)
+            # streamed frames are not resized: map at the camera resolution
+            params["img_size"] = params["input_size"] = tuple(int(v) for v in frame["img_size"])
+            print(f"[*] camera intrinsics from stream, image size {params['img_size']}:\n{intrinsic}")
+        elif not os.path.exists(f"sample/{args.data}/intrinsics.txt"):
+            raise ValueError(f"[*] the stream has no intrinsics, please place the intrinsics.txt inside `sample/{args.data}/`.")
 
-    params = get_config(args.data, args.scene)
     dataset:Dataset = params["dataset"](params["path"], args.frames, args.stream)
-    intrinsic = dataset.load_intrinsics(params["img_size"], params["input_size"])
-    slam = build_slam(args, intrinsic, params)
+    if intrinsic is None:
+        intrinsic = dataset.load_intrinsics(params["img_size"], params["input_size"])
+    slam = build_slam(args, intrinsic, params, io=io)
 
     # NOTE: real-time semantic map construction
     if not os.path.exists(f"{args.data}_{args.scene}"):

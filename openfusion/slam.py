@@ -419,9 +419,11 @@ class VLSLAM(BaseSLAM):
         return mesh
 
 
-def build_slam(args, intrinsic, params):
+def build_slam(args, intrinsic, params, io=None):
     with_pose = True
-    if args.stream:
+    if io is not None:
+        pass
+    elif args.stream:
         io = SocketIO(with_pose, thresh=0.01, host_ip=args.host_ip)
     else:
         assert params["img_size"][0] / params["input_size"][0] == \

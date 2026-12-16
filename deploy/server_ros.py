@@ -2,7 +2,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.executors import MultiThreadedExecutor
 from message_filters import Subscriber, ApproximateTimeSynchronizer
-from sensor_msgs.msg import CompressedImage
+from sensor_msgs.msg import CompressedImage, CameraInfo
 from geometry_msgs.msg import PoseStamped
 from cv_bridge import CvBridge
 import cv2
@@ -12,15 +12,17 @@ from scipy.spatial.transform import Rotation
 
 
 class ROSCameraServer(Node):
-    """ROS2 node that subscribes to compressed RGB, depth, and pose topics,
+    """ROS2 node that subscribes to compressed RGB, depth, camera info and pose topics,
     synchronizes them using ApproximateTimeSynchronizer, and exposes a state_dict()
-    and get_inputs() API identical to the original Server class.
+    and get_inputs() API identical to the original Server class. Every frame carries the
+    camera intrinsics and image size from the synchronized CameraInfo.
     """
 
     def __init__(
         self,
         color_topic="/camera/color/image_raw/compressed",
         depth_topic="/camera/depth/image_raw/compressed",
+        camera_info_topic="/camera/color/camera_info",
         pose_topic="/camera_pose",
         queue_size=10,
         sync_slop=0.05,
@@ -37,13 +39,14 @@ class ROSCameraServer(Node):
         # Subscribers
         self.color_sub = Subscriber(self, CompressedImage, color_topic)
         self.depth_sub = Subscriber(self, CompressedImage, depth_topic)
+        self.camera_info_sub = Subscriber(self, CameraInfo, camera_info_topic)
         self.pose_sub = Subscriber(self, PoseStamped, pose_topic)
 
         self.cv_bridge = CvBridge()
 
-        # Approximate time synchronizer for all 3 streams
+        # Approximate time synchronizer for all 4 streams
         self.ts = ApproximateTimeSynchronizer(
-            [self.color_sub, self.depth_sub, self.pose_sub],
+            [self.color_sub, self.depth_sub, self.camera_info_sub, self.pose_sub],
             queue_size=queue_size,
             slop=sync_slop,
         )
@@ -55,11 +58,13 @@ class ROSCameraServer(Node):
     # ------------------------------------------------------------------
     # Synchronizer callback
     # ------------------------------------------------------------------
-    def sync_callback(self, color_msg, depth_msg, pose_msg):
-        """Triggered whenever all 3 topics have approximately matching timestamps."""
+    def sync_callback(self, color_msg, depth_msg, camera_info_msg, pose_msg):
+        """Triggered whenever all 4 topics have approximately matching timestamps."""
         try:
             color_img = self.cv_bridge.compressed_imgmsg_to_cv2(color_msg, desired_encoding="rgb8")
             depth_img = self.cv_bridge.compressed_imgmsg_to_cv2(depth_msg, desired_encoding="passthrough")
+            intrinsic = np.array(camera_info_msg.k, dtype=np.float64).reshape(3, 3)
+            img_size = (camera_info_msg.width, camera_info_msg.height)
 
             # Pose extraction
             p = pose_msg.pose.position
@@ -78,7 +83,7 @@ class ROSCameraServer(Node):
             ts = color_msg.header.stamp.sec + color_msg.header.stamp.nanosec * 1e-9
 
             # Store data in queues
-            self.rgbd_queue.put_nowait((ts, color_img, depth_img))
+            self.rgbd_queue.put_nowait((ts, color_img, depth_img, intrinsic, img_size))
             self.pose_queue.put_nowait((ts, pose_tuple))
         except Exception as e:
             self.get_logger().error(f"Error in sync_callback: {e}")
@@ -164,6 +169,8 @@ class Server(object):
             "camera_timestamps": [d[0] for d in data],
             "rgb_stream": [d[1] for d in data],
             "depth_stream": [d[2] for d in data],
+            "intrinsic_stream": [d[3] for d in data],
+            "img_size_stream": [d[4] for d in data],
         }
         if self.with_pose:
             data = list(self.pose_queue.queue)
@@ -188,6 +195,8 @@ class Server(object):
             "camera_time": cam_ts,
             "rgb": state["rgb_stream"][-1],
             "depth": state["depth_stream"][-1],
+            "intrinsic": state["intrinsic_stream"][-1],
+            "img_size": state["img_size_stream"][-1],
         }
 
         if self.with_pose:

@@ -128,6 +128,12 @@ class SocketIO(BaseIO):
         self.record_enable.clear()
         self.com_process.join()
 
+    def wait_for_first_frame(self):
+        """Blocks until the first frame has arrived and returns it without consuming it."""
+        while self.result_queue.empty():
+            time.sleep(0.01)
+        return self.result_queue.queue[0]
+
     def get_client(self, port, result_queue:queue.Queue):
         print("[*] Setting up client...")
         client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
